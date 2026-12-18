@@ -166,6 +166,25 @@ fun ignoreMonoAccounts(accounts: Collection<String>): Int {
     }
 }
 
+/** Суми за описами всередині категорії за період — щоб показати, які магазини стоять за «Інше» чи «Маркетплейси». */
+fun descriptionTotals(category: String, from: Instant, to: Instant): List<Pair<String, Long>> = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement(
+        """SELECT description, SUM(amount_kop) AS s FROM expenses
+           WHERE category = ? AND occurred_at >= ? AND occurred_at < ? AND NOT ignored GROUP BY description"""
+    )
+    ps.setString(1, category); ps.setTimestamp(2, Timestamp.from(from)); ps.setTimestamp(3, Timestamp.from(to))
+    val rs = ps.executeQuery()
+    buildList { while (rs.next()) add((rs.getString("description") ?: "") to rs.getLong("s")) }
+}
+
+/** Витрати, які визначив ШІ або які ще без категорії — кандидати на перегляд за новими підказками. */
+fun expensesForHintRecheck(): List<Pair<Int, String>> = getDatabaseConnection().use { conn ->
+    val rs = conn.createStatement().executeQuery(
+        "SELECT id, description FROM expenses WHERE NOT ignored AND (category IS NULL OR category_source = 'ai')"
+    )
+    buildList { while (rs.next()) add(rs.getInt("id") to (rs.getString("description") ?: "")) }
+}
+
 // === ПРАВИЛА КАТЕГОРІЙ ===
 
 fun getRules(): List<CategoryRule> = getDatabaseConnection().use { conn ->

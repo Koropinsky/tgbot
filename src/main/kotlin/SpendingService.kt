@@ -155,6 +155,8 @@ data class MonthSummary(
     val pendingSum: Long,
     val target: Long,
     val ceiling: Long,
+    /** Для «Маркетплейсів» та «Іншого»: найбільші магазини (назва, сума). */
+    val stores: Map<String, List<Pair<String, Long>>> = emptyMap(),
 ) {
     val fixedCommitted get() = fixed.sumOf { it.committedKop }
     /** Разом = обов'язкові (план або факт, що більше) + фактичні змінні. */
@@ -189,7 +191,31 @@ fun monthSummary(ym: YearMonth): MonthSummary {
         byOwner = spent.groupBy { it.owner }.mapValues { (_, v) -> v.sumOf { it.sumKop } },
         pendingCount = pending.sumOf { it.count }, pendingSum = pending.sumOf { it.sumKop },
         target = budgetTargetKop(), ceiling = budgetCeilingKop(),
+        stores = STORE_BREAKDOWN.associateWith { topStores(it, from, to) },
     )
+}
+
+private val STORE_BREAKDOWN = listOf("market", "other")
+
+private fun topStores(category: String, from: Instant, to: Instant): List<Pair<String, Long>> {
+    val byStore = descriptionTotals(category, from, to)
+        .groupBy { Categories.storeName(it.first) }
+        .mapValues { (_, v) -> v.sumOf { it.second } }
+        .entries.sortedByDescending { it.value }
+    val top = byStore.take(3).map { it.key to it.value }
+    val rest = byStore.drop(3).sumOf { it.value }
+    return if (rest > 0) top + ("інші" to rest) else top
+}
+
+/** Перевіряє витрати, визначені ШІ або ще без категорії, за свіжими підказками (напр. Rozetka → Маркетплейси). */
+fun recheckWithHints(): Int {
+    var changed = 0
+    for ((id, description) in expensesForHintRecheck()) {
+        val code = Categories.byKeyword(normalizePattern(description)) ?: continue
+        setExpenseCategory(id, code, "hint")
+        changed++
+    }
+    return changed
 }
 
 fun renderMonthSummary(s: MonthSummary): String = buildString {
@@ -232,6 +258,9 @@ fun renderMonthSummary(s: MonthSummary): String = buildString {
     for ((c, sum) in s.variable) {
         val share = if (s.variableTotal > 0) sum * 100 / s.variableTotal else 0
         append("${c.label} — ${uah(sum)} · $share%\n")
+        s.stores[c.code]?.takeIf { it.isNotEmpty() }?.let { stores ->
+            append("   <i>" + stores.joinToString(" · ") { "${esc(it.first)} ${uah(it.second)}" } + "</i>\n")
+        }
     }
 
     if (s.byOwner.isNotEmpty()) {

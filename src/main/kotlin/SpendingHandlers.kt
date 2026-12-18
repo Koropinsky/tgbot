@@ -232,6 +232,9 @@ fun startSpending(bot: Bot) {
         println("Spending: ALLOWED_CHAT_IDS is empty, spending features are disabled.")
         return
     }
+    spendingScope.launch {
+        try { println("Spending: recategorized by hints: ${recheckWithHints()}") } catch (e: Exception) { println("Hint recheck error: ${e.message}") }
+    }
     startMonobank(bot)
     spendingScope.launch {
         while (true) {

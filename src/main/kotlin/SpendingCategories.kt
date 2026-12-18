@@ -23,6 +23,7 @@ object Categories {
         SpendCategory("gifts", "🎁", "Подарунки", CatKind.VARIABLE),
         SpendCategory("mobile", "📱", "Зв'язок", CatKind.VARIABLE),
         SpendCategory("cash", "🏧", "Готівка", CatKind.VARIABLE),
+        SpendCategory("market", "🏬", "Маркетплейси", CatKind.VARIABLE),
         SpendCategory("other", "📦", "Інше", CatKind.VARIABLE),
         // Не рахується у витратах: перекази між собою, на свої рахунки, поповнення банок тощо
         SpendCategory("skip", "🚫", "Не витрата", CatKind.EXCLUDED),
@@ -55,6 +56,7 @@ object Categories {
         add("subs", 4899, 5815, 5817, 5818, 5968)
         add("rent", 4900, 6513)
         add("cash", 6010, 6011)
+        add("market", 5964, 5969)
     }
 
     /**
@@ -76,12 +78,35 @@ object Categories {
         "apteka" to "health", "аптека" to "health",
         "eva" to "clothes", "sinsay" to "clothes", "modamania" to "clothes", "prostor" to "clothes", "watsons" to "clothes", "brocard" to "clothes", "notino" to "clothes",
         "makeup" to "clothes",
+        "rozetka" to "market", "allo.ua" to "market", "allo " to "market", "prom.ua" to "market", "epicentr" to "market",
+        "епіцентр" to "market", "olx" to "market", "comfy" to "market", "foxtrot" to "market", "kasta" to "market",
+        "aliexpress" to "market", "temu" to "market", "amazon" to "market", "moyo" to "market", "citrus" to "market",
+        "novapay" to "market", "nova poshta" to "market", "нова пошта" to "market",
         "avrora" to "home", "cable_tv" to "subs",
         "зоомагазин" to "cats", "masterzoo" to "cats", "ветклін" to "cats", "ветеринар" to "cats",
     )
 
     fun byKeyword(normalizedDescription: String): String? =
         keywordHints.filter { normalizedDescription.contains(it.first) }.maxByOrNull { it.first.length }?.second
+
+    /** Відомі магазини: підрядок опису → назва, яку показуємо в підсумку. */
+    private val storeNames = listOf(
+        "rozetka" to "Rozetka", "allo" to "Allo", "prom.ua" to "Prom", "epicentr" to "Епіцентр", "епіцентр" to "Епіцентр",
+        "olx" to "OLX", "comfy" to "Comfy", "foxtrot" to "Фокстрот", "kasta" to "Kasta", "aliexpress" to "AliExpress",
+        "temu" to "Temu", "amazon" to "Amazon", "moyo" to "MOYO", "citrus" to "Цитрус",
+        "novapay" to "Нова пошта (NovaPay)", "nova poshta" to "Нова пошта", "нова пошта" to "Нова пошта",
+    )
+
+    private val paymentPrefix = Regex("""^(rpay|liqpay|platon|wfp|portmone|ipay\.ua|fondy|p24|google|apple)\s*\*\s*""", RegexOption.IGNORE_CASE)
+    private val tail = Regex("""\s+(kyiv|kiev|київ|kharkiv|dnipro|lviv|odesa|poltava|полтава)?\s*[a-z]{2}$""", RegexOption.IGNORE_CASE)
+
+    /** Коротка назва магазину з опису операції: «RPAY*ROZETKA MP KYIV UA» → «Rozetka». */
+    fun storeName(description: String): String {
+        val lower = description.lowercase()
+        storeNames.firstOrNull { lower.contains(it.first) }?.let { return it.second }
+        val cleaned = description.replace(paymentPrefix, "").replace(tail, "").replace(Regex("\\s+"), " ").trim()
+        return cleaned.split(' ').take(2).joinToString(" ").ifBlank { "без опису" }
+    }
 
     /** Категорія за MCC; null — код невідомий або неоднозначний (маркетплейси, «різне»). */
     fun byMcc(mcc: Int?): String? = mcc?.let { mccMap[it] }

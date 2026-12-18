@@ -1,0 +1,238 @@
+import java.sql.ResultSet
+import java.sql.Timestamp
+import java.sql.Types
+import java.time.Instant
+
+data class Expense(
+    val id: Int,
+    val source: String,
+    val owner: Int,
+    val occurredAt: Instant,
+    val amountKop: Long,
+    val description: String,
+    val mcc: Int?,
+    val category: String?,
+)
+
+data class CategoryTotal(val category: String?, val owner: Int, val sumKop: Long, val count: Int)
+data class CategoryRule(val id: Int, val pattern: String, val category: String)
+data class StatementUpload(val id: Int, val owner: Int, val fileName: String, val content: ByteArray, val status: String)
+
+fun initSpendingTables() {
+    try {
+        getDatabaseConnection().use { conn ->
+            conn.createStatement().execute(
+                """
+                CREATE TABLE IF NOT EXISTS expenses (
+                    id SERIAL PRIMARY KEY,
+                    source TEXT NOT NULL,
+                    external_id TEXT,
+                    owner INT NOT NULL,
+                    account TEXT,
+                    occurred_at TIMESTAMPTZ NOT NULL,
+                    amount_kop BIGINT NOT NULL,
+                    description TEXT NOT NULL DEFAULT '',
+                    mcc INT,
+                    category TEXT,
+                    category_source TEXT,
+                    asked BOOLEAN NOT NULL DEFAULT FALSE,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                    UNIQUE (source, external_id)
+                );
+                CREATE INDEX IF NOT EXISTS expenses_occurred_at_idx ON expenses (occurred_at);
+                CREATE TABLE IF NOT EXISTS category_rules (
+                    id SERIAL PRIMARY KEY,
+                    pattern TEXT NOT NULL UNIQUE,
+                    category TEXT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                );
+                CREATE TABLE IF NOT EXISTS budget_plan (category TEXT PRIMARY KEY, amount_uah INT NOT NULL);
+                CREATE TABLE IF NOT EXISTS bot_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS statement_uploads (
+                    id SERIAL PRIMARY KEY,
+                    owner INT NOT NULL,
+                    file_name TEXT NOT NULL,
+                    content BYTEA NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'new',
+                    note TEXT,
+                    uploaded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+                );
+                """.trimIndent()
+            )
+            val ps = conn.prepareStatement("INSERT INTO budget_plan (category, amount_uah) VALUES (?, ?) ON CONFLICT DO NOTHING")
+            Categories.defaultPlans.forEach { (code, amount) ->
+                ps.setString(1, code); ps.setInt(2, amount); ps.executeUpdate()
+            }
+        }
+        println("Spending tables initialized.")
+    } catch (e: Exception) {
+        println("Spending tables init error: ${e.message}")
+    }
+}
+
+private fun ResultSet.toExpense() = Expense(
+    id = getInt("id"),
+    source = getString("source"),
+    owner = getInt("owner"),
+    occurredAt = getTimestamp("occurred_at").toInstant(),
+    amountKop = getLong("amount_kop"),
+    description = getString("description") ?: "",
+    mcc = getInt("mcc").let { if (wasNull()) null else it },
+    category = getString("category"),
+)
+
+private const val EXPENSE_COLUMNS = "id, source, owner, occurred_at, amount_kop, description, mcc, category"
+
+/** Повертає id нового запису або null, якщо така транзакція вже є. */
+fun insertExpense(
+    source: String, externalId: String?, owner: Int, account: String?,
+    occurredAt: Instant, amountKop: Long, description: String, mcc: Int?,
+): Int? = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement(
+        """INSERT INTO expenses (source, external_id, owner, account, occurred_at, amount_kop, description, mcc)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (source, external_id) DO NOTHING RETURNING id"""
+    )
+    ps.setString(1, source)
+    ps.setString(2, externalId)
+    ps.setInt(3, owner)
+    ps.setString(4, account)
+    ps.setTimestamp(5, Timestamp.from(occurredAt))
+    ps.setLong(6, amountKop)
+    ps.setString(7, description)
+    if (mcc != null) ps.setInt(8, mcc) else ps.setNull(8, Types.INTEGER)
+    val rs = ps.executeQuery()
+    if (rs.next()) rs.getInt(1) else null
+}
+
+fun getExpense(id: Int): Expense? = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement("SELECT $EXPENSE_COLUMNS FROM expenses WHERE id = ?")
+    ps.setInt(1, id)
+    val rs = ps.executeQuery()
+    if (rs.next()) rs.toExpense() else null
+}
+
+fun setExpenseCategory(id: Int, category: String, source: String) = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement("UPDATE expenses SET category = ?, category_source = ? WHERE id = ?")
+    ps.setString(1, category); ps.setString(2, source); ps.setInt(3, id)
+    ps.executeUpdate()
+}
+
+fun markAsked(id: Int) = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement("UPDATE expenses SET asked = TRUE WHERE id = ?")
+    ps.setInt(1, id)
+    ps.executeUpdate()
+}
+
+fun pendingExpenses(limit: Int): List<Expense> = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement("SELECT $EXPENSE_COLUMNS FROM expenses WHERE category IS NULL ORDER BY occurred_at LIMIT ?")
+    ps.setInt(1, limit)
+    val rs = ps.executeQuery()
+    buildList { while (rs.next()) add(rs.toExpense()) }
+}
+
+fun pendingCount(): Int = getDatabaseConnection().use { conn ->
+    val rs = conn.createStatement().executeQuery("SELECT COUNT(*) FROM expenses WHERE category IS NULL")
+    if (rs.next()) rs.getInt(1) else 0
+}
+
+fun recentExpenses(from: Instant, to: Instant, limit: Int): List<Expense> = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement(
+        "SELECT $EXPENSE_COLUMNS FROM expenses WHERE occurred_at >= ? AND occurred_at < ? ORDER BY occurred_at DESC LIMIT ?"
+    )
+    ps.setTimestamp(1, Timestamp.from(from)); ps.setTimestamp(2, Timestamp.from(to)); ps.setInt(3, limit)
+    val rs = ps.executeQuery()
+    buildList { while (rs.next()) add(rs.toExpense()) }
+}
+
+fun categoryTotals(from: Instant, to: Instant): List<CategoryTotal> = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement(
+        """SELECT category, owner, SUM(amount_kop) AS s, COUNT(*) AS c FROM expenses
+           WHERE occurred_at >= ? AND occurred_at < ? GROUP BY category, owner"""
+    )
+    ps.setTimestamp(1, Timestamp.from(from)); ps.setTimestamp(2, Timestamp.from(to))
+    val rs = ps.executeQuery()
+    buildList { while (rs.next()) add(CategoryTotal(rs.getString("category"), rs.getInt("owner"), rs.getLong("s"), rs.getInt("c"))) }
+}
+
+// === ПРАВИЛА КАТЕГОРІЙ ===
+
+fun getRules(): List<CategoryRule> = getDatabaseConnection().use { conn ->
+    val rs = conn.createStatement().executeQuery("SELECT id, pattern, category FROM category_rules ORDER BY pattern")
+    buildList { while (rs.next()) add(CategoryRule(rs.getInt("id"), rs.getString("pattern"), rs.getString("category"))) }
+}
+
+fun upsertRule(pattern: String, category: String) = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement(
+        "INSERT INTO category_rules (pattern, category) VALUES (?, ?) ON CONFLICT (pattern) DO UPDATE SET category = EXCLUDED.category"
+    )
+    ps.setString(1, pattern); ps.setString(2, category)
+    ps.executeUpdate()
+}
+
+fun deleteRule(id: Int) = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement("DELETE FROM category_rules WHERE id = ?")
+    ps.setInt(1, id)
+    ps.executeUpdate()
+}
+
+/** Застосовує нове правило до витрат, що ще чекають на категорію. Повертає кількість. */
+fun applyRuleToPending(pattern: String, category: String): Int = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement(
+        "UPDATE expenses SET category = ?, category_source = 'rule' WHERE category IS NULL AND POSITION(? IN LOWER(description)) > 0"
+    )
+    ps.setString(1, category); ps.setString(2, pattern)
+    ps.executeUpdate()
+}
+
+// === ПЛАН І НАЛАШТУВАННЯ ===
+
+fun getPlans(): Map<String, Int> = getDatabaseConnection().use { conn ->
+    val rs = conn.createStatement().executeQuery("SELECT category, amount_uah FROM budget_plan")
+    buildMap { while (rs.next()) put(rs.getString("category"), rs.getInt("amount_uah")) }
+}
+
+fun setPlan(category: String, amountUah: Int) = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement(
+        "INSERT INTO budget_plan (category, amount_uah) VALUES (?, ?) ON CONFLICT (category) DO UPDATE SET amount_uah = EXCLUDED.amount_uah"
+    )
+    ps.setString(1, category); ps.setInt(2, amountUah)
+    ps.executeUpdate()
+}
+
+fun kvGet(key: String): String? = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement("SELECT value FROM bot_kv WHERE key = ?")
+    ps.setString(1, key)
+    val rs = ps.executeQuery()
+    if (rs.next()) rs.getString(1) else null
+}
+
+fun kvSet(key: String, value: String) = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement("INSERT INTO bot_kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+    ps.setString(1, key); ps.setString(2, value)
+    ps.executeUpdate()
+}
+
+// === ЗАВАНТАЖЕНІ ВИПИСКИ ===
+
+fun saveUpload(owner: Int, fileName: String, content: ByteArray): Int = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement("INSERT INTO statement_uploads (owner, file_name, content) VALUES (?, ?, ?) RETURNING id")
+    ps.setInt(1, owner); ps.setString(2, fileName); ps.setBytes(3, content)
+    val rs = ps.executeQuery()
+    rs.next(); rs.getInt(1)
+}
+
+fun setUploadStatus(id: Int, status: String, note: String?) = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement("UPDATE statement_uploads SET status = ?, note = ? WHERE id = ?")
+    ps.setString(1, status); ps.setString(2, note); ps.setInt(3, id)
+    ps.executeUpdate()
+}
+
+fun uploadsToRetry(): List<StatementUpload> = getDatabaseConnection().use { conn ->
+    val rs = conn.createStatement().executeQuery(
+        "SELECT id, owner, file_name, content, status FROM statement_uploads WHERE status IN ('new', 'unsupported', 'error') ORDER BY id"
+    )
+    buildList {
+        while (rs.next()) add(StatementUpload(rs.getInt("id"), rs.getInt("owner"), rs.getString("file_name"), rs.getBytes("content"), rs.getString("status")))
+    }
+}

@@ -14,11 +14,13 @@ fun Dispatcher.setupBotHandlers() {
         val chatId = message.chat.id
         saveChatId(chatId)
         userStates[chatId] = BotState.NONE
+        val spendingAllowed = SpendingConfig.isAllowed(chatId)
         val keyboard = KeyboardReplyMarkup(
             keyboard = listOf(
                 listOf(KeyboardButton("🛒 Список покупок"), KeyboardButton("🎯 Наші цілі")),
                 listOf(KeyboardButton("📅 Календар подій"), KeyboardButton("🍿 Порекомендуй щось")),
-                listOf(KeyboardButton("📋 Переглянуте"))
+                if (spendingAllowed) listOf(KeyboardButton("📋 Переглянуте"), KeyboardButton(SPENDING_BUTTON))
+                else listOf(KeyboardButton("📋 Переглянуте"))
             ),
             resizeKeyboard = true
         )
@@ -31,7 +33,13 @@ fun Dispatcher.setupBotHandlers() {
             📅 *Календар подій* — плануй важливі дати
             🍿 *Порекомендуй щось* — ШІ підбере фільм, серіал або аніме
             📋 *Переглянуте* — додай що дивились з оцінкою 1–5⭐
-        """.trimIndent()
+        """.trimIndent() + if (spendingAllowed) "\n" + """
+            💰 *Витрати* — бюджет місяця, категорії, темп
+            ✍️ `/spend 250 кава` — записати витрату вручну
+            📌 `/plan` — обов'язкові платежі, `/budget` — ціль і стеля
+            🧭 `/rules` — запам'ятані правила категорій
+            📎 Виписку ПУМБ просто надішли файлом
+        """.trimIndent() else ""
         bot.sendMessage(ChatId.fromId(chatId), welcome, parseMode = com.github.kotlintelegrambot.entities.ParseMode.MARKDOWN, replyMarkup = keyboard)
     }
 

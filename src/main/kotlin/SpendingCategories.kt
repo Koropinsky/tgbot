@@ -1,0 +1,62 @@
+enum class CatKind { FIXED, VARIABLE, EXCLUDED }
+
+data class SpendCategory(val code: String, val emoji: String, val title: String, val kind: CatKind) {
+    val label: String get() = "$emoji $title"
+}
+
+object Categories {
+    val all = listOf(
+        // Обов'язкові: план на місяць враховується наперед, фактичні списання йдуть у цей же рядок
+        SpendCategory("loans", "🏦", "Кредити", CatKind.FIXED),
+        SpendCategory("rent", "🏠", "Оренда і комуналка", CatKind.FIXED),
+        SpendCategory("subs", "📺", "Підписки", CatKind.FIXED),
+        SpendCategory("water", "💧", "Вода", CatKind.FIXED),
+        SpendCategory("cats", "🐈", "Коти", CatKind.FIXED),
+        // Змінні
+        SpendCategory("food", "🛒", "Продукти", CatKind.VARIABLE),
+        SpendCategory("cafe", "🍽", "Кафе і доставка", CatKind.VARIABLE),
+        SpendCategory("transport", "🚕", "Транспорт і таксі", CatKind.VARIABLE),
+        SpendCategory("health", "💊", "Здоров'я і аптека", CatKind.VARIABLE),
+        SpendCategory("home", "🧴", "Дім і побут", CatKind.VARIABLE),
+        SpendCategory("clothes", "👕", "Одяг і краса", CatKind.VARIABLE),
+        SpendCategory("fun", "🎮", "Розваги і хобі", CatKind.VARIABLE),
+        SpendCategory("gifts", "🎁", "Подарунки", CatKind.VARIABLE),
+        SpendCategory("mobile", "📱", "Зв'язок", CatKind.VARIABLE),
+        SpendCategory("cash", "🏧", "Готівка", CatKind.VARIABLE),
+        SpendCategory("other", "📦", "Інше", CatKind.VARIABLE),
+        // Не рахується у витратах: перекази між собою, на свої рахунки, поповнення банок тощо
+        SpendCategory("skip", "🚫", "Не витрата", CatKind.EXCLUDED),
+    )
+
+    private val byCode = all.associateBy { it.code }
+    fun get(code: String?): SpendCategory? = code?.let { byCode[it] }
+
+    val fixed = all.filter { it.kind == CatKind.FIXED }
+    val variable = all.filter { it.kind == CatKind.VARIABLE }
+
+    /** План обов'язкових платежів (грн), з якого стартує база. Змінюється командою /plan. */
+    val defaultPlans = linkedMapOf("loans" to 7000, "rent" to 9500, "subs" to 2000, "water" to 660, "cats" to 3500)
+
+    /** Перекази: лише людина знає, чи це витрата, тому бот завжди питає. */
+    val transferMcc = setOf(4829, 6012, 6051, 6536, 6537, 6538, 6540)
+
+    private val mccMap = HashMap<Int, String>().apply {
+        fun add(code: String, vararg mccs: Int) { for (m in mccs) put(m, code) }
+        add("food", 5411, 5422, 5441, 5451, 5462, 5499, 5297, 5298)
+        add("cafe", 5812, 5813, 5814)
+        add("transport", 4111, 4112, 4121, 4131, 4511, 4784, 4789, 5172, 5541, 5542, 5983, 7512, 7523, 7531, 7538, 7542)
+        add("health", 5122, 5912, 5975, 5976, 8011, 8021, 8031, 8041, 8042, 8043, 8049, 8050, 8062, 8071, 8099)
+        add("cats", 742, 5995)
+        add("home", 5200, 5211, 5231, 5251, 5261, 5310, 5331, 5712, 5713, 5714, 5718, 5719, 5722, 5732, 7210, 7216, 7217)
+        add("clothes", 5611, 5621, 5631, 5641, 5651, 5655, 5661, 5681, 5691, 5697, 5698, 5699, 5948, 5977, 7230, 7298)
+        add("fun", 4722, 5733, 5735, 5816, 5940, 5941, 5942, 5945, 5994, 7011, 7832, 7841, 7922, 7929, 7932, 7933, 7941, 7991, 7992, 7994, 7996, 7997, 7998, 7999)
+        add("gifts", 5944, 5947, 5992)
+        add("mobile", 4812, 4814, 4816)
+        add("subs", 4899, 5815, 5817, 5818, 5968)
+        add("rent", 4900, 6513)
+        add("cash", 6010, 6011)
+    }
+
+    /** Категорія за MCC; null — код невідомий або неоднозначний (маркетплейси, «різне»). */
+    fun byMcc(mcc: Int?): String? = mcc?.let { mccMap[it] }
+}

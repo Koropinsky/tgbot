@@ -40,6 +40,7 @@ fun initDatabase() {
             }
         } catch (e: Exception) {}
 
+        initSpendingTables()
         println("Database initialized successfully.")
     } catch (e: Exception) { println("Database init error: ${e.message}") }
 }

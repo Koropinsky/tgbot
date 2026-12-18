@@ -247,6 +247,65 @@ private fun topStores(category: String, from: Instant, to: Instant): List<Pair<S
     return if (rest > 0) top + ("інші" to rest) else top
 }
 
+/** Одноразово: нові суми обов'язкових платежів (кредити 5 000, оренда 8 500, підписки 1 600). */
+fun applyPlansV2() {
+    if (kvGet("plans_v2") != null) return
+    Categories.defaultPlans.forEach { (code, amount) -> setPlan(code, amount) }
+    kvSet("plans_v2", Instant.now().toString())
+}
+
+/** Одноразово: автоматично визначені платежі WayForPay → Вода (вибір користувача не чіпаємо). */
+fun applyWayForPayHint(): Int {
+    var n = 0
+    for ((id, description) in autoCategorizedWith("wayforpay")) {
+        val code = Categories.byKeyword(normalizePattern(description)) ?: continue
+        setExpenseCategory(id, code, "hint"); n++
+    }
+    return n
+}
+
+/**
+ * Ковзний план: на початку місяця план кожного обов'язкового платежу стає рівним тому,
+ * що фактично сплатили в цій категорії за минулий місяць. Не платили — план лишається.
+ * Перший запуск лише запам'ятовує поточний місяць, щоб не переписати щойно задані суми.
+ */
+fun maybeRollPlans(bot: Bot) {
+    val current = YearMonth.now(KYIV)
+    val key = "plans_rolled:$current"
+    if (kvGet(key) != null) return
+    if (kvGet("plans_roll_started") == null) {
+        kvSet("plans_roll_started", current.toString())
+        kvSet(key, Instant.now().toString())
+        return
+    }
+    val prev = current.minusMonths(1)
+    val (from, to) = monthRange(prev)
+    val actual = categoryTotals(from, to).filter { it.category != null }
+        .groupBy { it.category!! }.mapValues { (_, v) -> v.sumOf { it.sumKop } }
+    val plans = getPlans()
+    val changes = mutableListOf<String>()
+    for (c in Categories.fixed) {
+        val paidKop = actual[c.code] ?: 0L
+        if (paidKop <= 0) continue
+        val newPlan = Math.round(paidKop / 100.0).toInt()
+        val old = plans[c.code] ?: 0
+        if (newPlan != old) {
+            setPlan(c.code, newPlan)
+            changes.add("${c.label}: ${uah(old * 100L)} → <b>${uah(newPlan * 100L)}</b>")
+        }
+    }
+    kvSet(key, Instant.now().toString())
+    if (changes.isNotEmpty()) {
+        val fixedSum = getPlans().filterKeys { k -> Categories.fixed.any { it.code == k } }.values.sum() * 100L
+        broadcastSpending(
+            bot,
+            "📌 <b>Обов'язкові на ${monthTitle(current).lowercase()}</b> — за фактом ${monthTitle(prev).lowercase()}:\n" +
+                changes.joinToString("\n") +
+                "\n\nРазом ${uah(fixedSum)}, на змінні лишається ${uah(budgetTargetKop() - fixedSum)}. Змінити вручну: /plan"
+        )
+    }
+}
+
 /** Перевіряє витрати, визначені ШІ або ще без категорії, за свіжими підказками (напр. Rozetka → Маркетплейси). */
 fun recheckWithHints(): Int {
     var changed = 0
@@ -360,6 +419,7 @@ fun renderPlan(): String = buildString {
     append("\nРазом обов'язкових: <b>${uah(sum * 100)}</b>\n")
     append("Ціль ${uah(target)}, стеля ${uah(budgetCeilingKop())} · <code>/budget ${target / 100} ${budgetCeilingKop() / 100}</code>\n")
     append("На змінні витрати лишається <b>${uah(target - sum * 100)}</b>")
+    append("\n\n<i>1-го числа план кожного платежу стає рівним сплаченому за минулий місяць (якщо платіж був). /plan змінює вручну.</i>")
 }
 
 fun renderRules(): Pair<String, InlineKeyboardMarkup?> {

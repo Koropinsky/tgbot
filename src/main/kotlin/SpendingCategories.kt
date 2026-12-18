@@ -36,7 +36,7 @@ object Categories {
     val variable = all.filter { it.kind == CatKind.VARIABLE }
 
     /** План обов'язкових платежів (грн), з якого стартує база. Змінюється командою /plan. */
-    val defaultPlans = linkedMapOf("loans" to 7000, "rent" to 9500, "subs" to 2000, "water" to 660)
+    val defaultPlans = linkedMapOf("loans" to 5000, "rent" to 8500, "subs" to 1600, "water" to 660)
 
     /** Перекази: лише людина знає, чи це витрата, тому бот завжди питає. */
     val transferMcc = setOf(4829, 6012, 6051, 6536, 6537, 6538, 6540)
@@ -70,7 +70,7 @@ object Categories {
         "netflix" to "subs", "spotify" to "subs", "youtube" to "subs", "apple.com" to "subs", "icloud" to "subs",
         "megogo" to "subs", "sweet.tv" to "subs", "openai" to "subs", "chatgpt" to "subs",
         "anthropic" to "subs", "claude.ai" to "subs",
-        "доставка води" to "water", "питна вода" to "water",
+        "доставка води" to "water", "питна вода" to "water", "wayforpay" to "water",
         "silpo" to "food", "сільпо" to "food", "atb" to "food", "атб" to "food", "novus" to "food", "varus" to "food",
         "fora " to "food", "auchan" to "food", "metro cash" to "food", "eko market" to "food", "velmart" to "food", "roshen" to "food",
         "uklon" to "transport", "bolt.eu" to "transport", "uber" to "transport", "wog" to "transport", "okko" to "transport", "poltavatrans" to "transport",

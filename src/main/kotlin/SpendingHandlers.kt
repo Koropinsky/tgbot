@@ -252,6 +252,8 @@ fun startSpending(bot: Bot) {
         return
     }
     spendingScope.launch {
+        try { applyPlansV2() } catch (e: Exception) { println("Plans v2 error: ${e.message}") }
+        try { println("Spending: WayForPay → water: ${applyWayForPayHint()}") } catch (e: Exception) { println("WayForPay hint error: ${e.message}") }
         try { println("Spending: PUMB operations moved to person 2: ${reassignPumbOwner()}") } catch (e: Exception) { println("PUMB owner fix error: ${e.message}") }
         try { println("Spending: old transfers tagged: ${tagOldTransfers()}") } catch (e: Exception) { println("Transfer tagging error: ${e.message}") }
         try { println("Spending: recategorized by hints: ${recheckWithHints()}") } catch (e: Exception) { println("Hint recheck error: ${e.message}") }
@@ -259,6 +261,7 @@ fun startSpending(bot: Bot) {
     startMonobank(bot)
     spendingScope.launch {
         while (true) {
+            try { maybeRollPlans(bot) } catch (e: Exception) { println("Plan roll error: ${e.message}") }
             try { maybeSendWeekly(bot) } catch (e: Exception) { println("Weekly reminder error: ${e.message}") }
             delay(10 * 60 * 1000L)
         }

@@ -305,6 +305,18 @@ fun kvSet(key: String, value: String) = getDatabaseConnection().use { conn ->
     ps.executeUpdate()
 }
 
+/** Витрати з таким текстом в описі, категорію яких поставив не користувач (для перевірки за новою підказкою). */
+fun autoCategorizedWith(text: String): List<Pair<Int, String>> = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement(
+        """SELECT id, description FROM expenses WHERE NOT ignored AND NOT transfer
+           AND POSITION(? IN LOWER(description)) > 0
+           AND (category IS NULL OR category_source IN ('ai', 'mcc', 'hint'))"""
+    )
+    ps.setString(1, text)
+    val rs = ps.executeQuery()
+    buildList { while (rs.next()) add(rs.getInt("id") to (rs.getString("description") ?: "")) }
+}
+
 // === ЗАВАНТАЖЕНІ ВИПИСКИ ===
 
 fun saveUpload(owner: Int, fileName: String, content: ByteArray): Int = getDatabaseConnection().use { conn ->

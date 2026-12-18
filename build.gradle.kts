@@ -18,6 +18,8 @@ dependencies {
     // Драйвер для підключення до бази даних PostgreSQL
     implementation("org.postgresql:postgresql:42.7.2")
     implementation("com.google.code.gson:gson:2.10.1")
+    // Читання PDF-виписок ПУМБ
+    implementation("org.apache.pdfbox:pdfbox:3.0.3")
 }
 
 application {

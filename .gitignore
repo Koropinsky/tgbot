@@ -11,3 +11,5 @@ out/
 
 # Local configuration
 local.properties
+# Real bank statements for development — never commit
+samples/

@@ -69,6 +69,14 @@ object Categories {
         "megogo" to "subs", "sweet.tv" to "subs", "openai" to "subs", "chatgpt" to "subs",
         "anthropic" to "subs", "claude.ai" to "subs",
         "доставка води" to "water", "питна вода" to "water",
+        "silpo" to "food", "сільпо" to "food", "atb" to "food", "атб" to "food", "novus" to "food", "varus" to "food",
+        "fora " to "food", "auchan" to "food", "metro cash" to "food", "eko market" to "food", "velmart" to "food", "roshen" to "food",
+        "uklon" to "transport", "bolt.eu" to "transport", "uber" to "transport", "wog" to "transport", "okko" to "transport", "poltavatrans" to "transport",
+        "fuddeliveri" to "cafe", "glovo" to "cafe", "mcdonald" to "cafe", "kfc" to "cafe", "puzata" to "cafe",
+        "apteka" to "health", "аптека" to "health",
+        "eva" to "clothes", "sinsay" to "clothes", "modamania" to "clothes", "prostor" to "clothes", "watsons" to "clothes", "brocard" to "clothes", "notino" to "clothes",
+        "makeup" to "clothes",
+        "avrora" to "home", "cable_tv" to "subs",
         "зоомагазин" to "cats", "masterzoo" to "cats", "ветклін" to "cats", "ветеринар" to "cats",
     )
 

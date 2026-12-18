@@ -45,7 +45,7 @@ private fun sendNextPending(bot: Bot, chatId: Long) {
         return
     }
     val left = pendingCount()
-    sendHtml(bot, chatId, "❓ <b>Куди віднести?</b> (лишилось $left)\n${expenseLine(next)}", categoryPicker(next.id))
+    sendHtml(bot, chatId, "❓ <b>Куди віднести?</b> (лишилось $left)\n${expenseLine(next)}${detailsLine(next)}", categoryPicker(next.id))
     markAsked(next.id)
 }
 
@@ -139,6 +139,7 @@ fun Dispatcher.setupSpendingHandlers() {
                 setUploadStatus(u.id, result.status, null)
                 sendHtml(bot, chatId, result.message)
             }
+            if (pendingCount() > 0) sendNextPending(bot, chatId)
         }
     }
 
@@ -163,6 +164,7 @@ fun Dispatcher.setupSpendingHandlers() {
             val result = importStatement(bot, owner, fileName, bytes)
             setUploadStatus(uploadId, result.status, null)
             sendHtml(bot, chatId, result.message)
+            if (result.status == "parsed" && pendingCount() > 0) sendNextPending(bot, chatId)
         }
     }
 
@@ -233,6 +235,7 @@ fun startSpending(bot: Bot) {
         return
     }
     spendingScope.launch {
+        try { println("Spending: old transfers tagged: ${tagOldTransfers()}") } catch (e: Exception) { println("Transfer tagging error: ${e.message}") }
         try { println("Spending: recategorized by hints: ${recheckWithHints()}") } catch (e: Exception) { println("Hint recheck error: ${e.message}") }
     }
     startMonobank(bot)

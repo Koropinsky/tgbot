@@ -61,7 +61,11 @@ fun ingestMonoItem(bot: Bot, member: Int, account: String, item: JsonObject, int
     val time = Instant.ofEpochSecond(item.field("time")?.asLong ?: return)
     val description = item.field("description")?.asString.orEmpty()
     val mcc = item.field("mcc")?.asInt
-    val newId = insertExpense("mono", id, member, account, time, -amount, description, mcc) ?: return
+    val transfer = mcc != null && mcc in Categories.transferMcc
+    val counterparty = if (transfer) {
+        Recipients.monoKey(description, item.field("counterIban")?.asString, item.field("counterName")?.asString)
+    } else null
+    val newId = insertExpense("mono", id, member, account, time, -amount, description, mcc, transfer, counterparty) ?: return
     processNewExpense(bot, newId, interactive)
 }
 
@@ -138,6 +142,8 @@ private suspend fun runMonoMember(bot: Bot, member: Int, token: String) {
                     val fopAccounts = all.filter(isFop).mapNotNull { it.field("id")?.asString }
                     monoAccounts[member] = accounts
                     kvSet("mono_accounts_$member", accounts.joinToString(","))
+                    // IBAN усіх власних рахунків (і ФОП): перекази на них — не витрата
+                    kvSet("own_ibans_$member", all.mapNotNull { it.field("iban")?.asString }.joinToString(","))
                     val hidden = ignoreMonoAccounts(fopAccounts)
                     println("monobank: member $member, personal UAH accounts: ${accounts.size}, FOP accounts skipped: ${fopAccounts.size}, old FOP operations hidden: $hidden")
                     val hookUrl = SpendingConfig.webhookUrl(member)

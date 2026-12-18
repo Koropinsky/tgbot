@@ -12,6 +12,10 @@ data class Expense(
     val description: String,
     val mcc: Int?,
     val category: String?,
+    /** Переказ людині/на рахунок: категорію визначає лише правило для цього отримувача або людина. */
+    val transfer: Boolean = false,
+    /** Ключ отримувача переказу (iban:…, card:…, name:…), якщо його видно. */
+    val counterparty: String? = null,
 )
 
 data class CategoryTotal(val category: String?, val owner: Int, val sumKop: Long, val count: Int)
@@ -41,6 +45,8 @@ fun initSpendingTables() {
                 );
                 CREATE INDEX IF NOT EXISTS expenses_occurred_at_idx ON expenses (occurred_at);
                 ALTER TABLE expenses ADD COLUMN IF NOT EXISTS ignored BOOLEAN NOT NULL DEFAULT FALSE;
+                ALTER TABLE expenses ADD COLUMN IF NOT EXISTS transfer BOOLEAN NOT NULL DEFAULT FALSE;
+                ALTER TABLE expenses ADD COLUMN IF NOT EXISTS counterparty TEXT;
                 CREATE TABLE IF NOT EXISTS category_rules (
                     id SERIAL PRIMARY KEY,
                     pattern TEXT NOT NULL UNIQUE,
@@ -80,18 +86,21 @@ private fun ResultSet.toExpense() = Expense(
     description = getString("description") ?: "",
     mcc = getInt("mcc").let { if (wasNull()) null else it },
     category = getString("category"),
+    transfer = getBoolean("transfer"),
+    counterparty = getString("counterparty"),
 )
 
-private const val EXPENSE_COLUMNS = "id, source, owner, occurred_at, amount_kop, description, mcc, category"
+private const val EXPENSE_COLUMNS = "id, source, owner, occurred_at, amount_kop, description, mcc, category, transfer, counterparty"
 
 /** Повертає id нового запису або null, якщо така транзакція вже є. */
 fun insertExpense(
     source: String, externalId: String?, owner: Int, account: String?,
     occurredAt: Instant, amountKop: Long, description: String, mcc: Int?,
+    transfer: Boolean = false, counterparty: String? = null,
 ): Int? = getDatabaseConnection().use { conn ->
     val ps = conn.prepareStatement(
-        """INSERT INTO expenses (source, external_id, owner, account, occurred_at, amount_kop, description, mcc)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """INSERT INTO expenses (source, external_id, owner, account, occurred_at, amount_kop, description, mcc, transfer, counterparty)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (source, external_id) DO NOTHING RETURNING id"""
     )
     ps.setString(1, source)
@@ -102,6 +111,8 @@ fun insertExpense(
     ps.setLong(6, amountKop)
     ps.setString(7, description)
     if (mcc != null) ps.setInt(8, mcc) else ps.setNull(8, Types.INTEGER)
+    ps.setBoolean(9, transfer)
+    ps.setString(10, counterparty)
     val rs = ps.executeQuery()
     if (rs.next()) rs.getInt(1) else null
 }
@@ -180,7 +191,7 @@ fun descriptionTotals(category: String, from: Instant, to: Instant): List<Pair<S
 /** Витрати, які визначив ШІ або які ще без категорії — кандидати на перегляд за новими підказками. */
 fun expensesForHintRecheck(): List<Pair<Int, String>> = getDatabaseConnection().use { conn ->
     val rs = conn.createStatement().executeQuery(
-        "SELECT id, description FROM expenses WHERE NOT ignored AND (category IS NULL OR category_source = 'ai')"
+        "SELECT id, description FROM expenses WHERE NOT ignored AND NOT transfer AND (category IS NULL OR category_source = 'ai')"
     )
     buildList { while (rs.next()) add(rs.getInt("id") to (rs.getString("description") ?: "")) }
 }
@@ -209,10 +220,54 @@ fun deleteRule(id: Int) = getDatabaseConnection().use { conn ->
 /** Застосовує нове правило до витрат, що ще чекають на категорію. Повертає кількість. */
 fun applyRuleToPending(pattern: String, category: String): Int = getDatabaseConnection().use { conn ->
     val ps = conn.prepareStatement(
-        "UPDATE expenses SET category = ?, category_source = 'rule' WHERE category IS NULL AND NOT ignored AND POSITION(? IN LOWER(description)) > 0"
+        "UPDATE expenses SET category = ?, category_source = 'rule' WHERE category IS NULL AND NOT ignored AND NOT transfer AND POSITION(? IN LOWER(description)) > 0"
     )
     ps.setString(1, category); ps.setString(2, pattern)
     ps.executeUpdate()
+}
+
+fun findRule(pattern: String): String? = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement("SELECT category FROM category_rules WHERE pattern = ?")
+    ps.setString(1, pattern)
+    val rs = ps.executeQuery()
+    if (rs.next()) rs.getString(1) else null
+}
+
+/** Застосовує правило отримувача до переказів, що чекають на категорію. */
+fun applyRecipientRuleToPending(counterparty: String, category: String): Int = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement(
+        "UPDATE expenses SET category = ?, category_source = 'rule' WHERE category IS NULL AND NOT ignored AND transfer AND counterparty = ?"
+    )
+    ps.setString(1, category); ps.setString(2, counterparty)
+    ps.executeUpdate()
+}
+
+/** Старі записи (до появи полів transfer/counterparty): позначаємо перекази. */
+fun untaggedTransferCandidates(): List<Triple<Int, String, String>> = getDatabaseConnection().use { conn ->
+    val rs = conn.createStatement().executeQuery(
+        """SELECT id, source, description FROM expenses WHERE NOT transfer AND (
+             (source = 'mono' AND mcc IN (${Categories.transferMcc.joinToString(",")}))
+             OR (source = 'pumb' AND description LIKE 'Переказ%'))"""
+    )
+    buildList { while (rs.next()) add(Triple(rs.getInt("id"), rs.getString("source"), rs.getString("description") ?: "")) }
+}
+
+fun markTransfer(id: Int, counterparty: String?, resetCategory: Boolean) = getDatabaseConnection().use { conn ->
+    val sql = if (resetCategory) {
+        "UPDATE expenses SET transfer = TRUE, counterparty = ?, category = NULL, category_source = NULL WHERE id = ?"
+    } else {
+        "UPDATE expenses SET transfer = TRUE, counterparty = ? WHERE id = ?"
+    }
+    val ps = conn.prepareStatement(sql)
+    ps.setString(1, counterparty); ps.setInt(2, id)
+    ps.executeUpdate()
+}
+
+fun categorySourceOf(id: Int): String? = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement("SELECT category_source FROM expenses WHERE id = ?")
+    ps.setInt(1, id)
+    val rs = ps.executeQuery()
+    if (rs.next()) rs.getString(1) else null
 }
 
 // === ПЛАН І НАЛАШТУВАННЯ ===

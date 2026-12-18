@@ -67,13 +67,38 @@ fun normalizePattern(s: String) = s.lowercase().replace(Regex("\\s+"), " ").trim
 fun categorize(description: String, mcc: Int?): Pair<String, String>? {
     val desc = normalizePattern(description)
     if (desc.isNotEmpty()) {
-        val rule = getRules().filter { desc.contains(it.pattern) }.maxByOrNull { it.pattern.length }
+        val rule = getRules().filter { !it.pattern.startsWith("to:") && desc.contains(it.pattern) }.maxByOrNull { it.pattern.length }
         if (rule != null && Categories.get(rule.category) != null) return rule.category to "rule"
         Categories.byKeyword(desc)?.let { return it to "hint" }
     }
     if (mcc != null && mcc in Categories.transferMcc) return null
     Categories.byMcc(mcc)?.let { return it to "mcc" }
     return aiCategory(description, mcc)?.let { it to "ai" }
+}
+
+/** Перекази: лише правило для цього отримувача або власний рахунок; інакше — питаємо. */
+fun categorizeExpense(e: Expense): Pair<String, String>? {
+    if (!e.transfer) return categorize(e.description, e.mcc)
+    val cp = e.counterparty ?: return null
+    if (cp.startsWith("iban:") && cp.removePrefix("iban:") in ownIbans()) return "skip" to "own"
+    return findRule(Recipients.ruleKey(cp))?.takeIf { Categories.get(it) != null }?.let { it to "rule" }
+}
+
+/** IBAN власних рахунків monobank (картки й ФОП) — перекази на них не витрата. */
+fun ownIbans(): Set<String> = SpendingConfig.members
+    .flatMap { kvGet("own_ibans_$it")?.split(',').orEmpty() }
+    .map { it.trim().uppercase() }.filter { it.isNotEmpty() }.toSet()
+
+/** Одноразово для записів, імпортованих до появи полів переказу. */
+fun tagOldTransfers(): Int {
+    var n = 0
+    for ((id, _, description) in untaggedTransferCandidates()) {
+        // категорію, поставлену за загальним текстом (правило/ШІ), скидаємо — спитаємо про отримувача
+        val reset = categorySourceOf(id) in setOf("rule", "ai", "hint", "mcc")
+        markTransfer(id, Recipients.fromDescription(description), reset)
+        n++
+    }
+    return n
 }
 
 private fun aiCategory(description: String, mcc: Int?): String? {
@@ -104,10 +129,16 @@ fun categoryPicker(expenseId: Int): InlineKeyboardMarkup {
     return InlineKeyboardMarkup.create(rows)
 }
 
+fun detailsLine(e: Expense): String = if (e.transfer) {
+    if (e.counterparty != null) "\n➡️ Переказ, отримувач: <b>${esc(Recipients.label(e.counterparty))}</b>\nЗапам'ятаю відповідь для цього отримувача."
+    else "\n➡️ Переказ, отримувача у виписці не видно — щоразу питатиму."
+} else {
+    (e.mcc?.let { "\n<i>MCC $it</i>" } ?: "") + "\nЗапам'ятаю відповідь для схожих операцій."
+}
+
 fun askCategory(bot: Bot, e: Expense) {
     val targets = SpendingConfig.chatOf(e.owner)?.let { listOf(it) } ?: SpendingConfig.allowedChatIds
-    val mccLine = e.mcc?.let { "\n<i>MCC $it</i>" } ?: ""
-    val text = "❓ <b>Куди віднести?</b>\n${expenseLine(e)}$mccLine\n\nЗапам'ятаю відповідь для схожих операцій."
+    val text = "❓ <b>Куди віднести?</b>\n${expenseLine(e)}${detailsLine(e)}"
     targets.forEach { sendHtml(bot, it, text, categoryPicker(e.id)) }
     markAsked(e.id)
 }
@@ -115,7 +146,7 @@ fun askCategory(bot: Bot, e: Expense) {
 /** Нова витрата: пробуємо визначити категорію; якщо не вийшло і [interactive] — питаємо в Telegram. */
 fun processNewExpense(bot: Bot, id: Int, interactive: Boolean) {
     val e = getExpense(id) ?: return
-    val result = try { categorize(e.description, e.mcc) } catch (ex: Exception) { println("Categorize error: ${ex.message}"); null }
+    val result = try { categorizeExpense(e) } catch (ex: Exception) { println("Categorize error: ${ex.message}"); null }
     if (result != null) setExpenseCategory(id, result.first, result.second)
     else if (interactive) askCategory(bot, e)
     if (interactive) checkBudgetAlerts(bot)
@@ -126,6 +157,15 @@ fun applyUserCategory(id: Int, code: String): String? {
     val e = getExpense(id) ?: return null
     val cat = Categories.get(code) ?: return null
     setExpenseCategory(id, code, "user")
+    if (e.transfer) {
+        val cp = e.counterparty
+        val note = if (cp != null) {
+            upsertRule(Recipients.ruleKey(cp), code)
+            val more = applyRecipientRuleToPending(cp, code)
+            "\n🧭 Запам'ятав отримувача «${esc(Recipients.label(cp))}» → ${cat.label}" + if (more > 0) " (і ще $more таких)" else ""
+        } else "\nОтримувача не видно, тож наступного разу спитаю знову."
+        return "✅ ${expenseLine(e)}\n→ <b>${cat.label}</b>$note"
+    }
     val pattern = normalizePattern(e.description)
     var note = ""
     if (pattern.length >= 3) {
@@ -330,11 +370,17 @@ fun renderRules(): Pair<String, InlineKeyboardMarkup?> {
     val shown = rules.take(40)
     val text = buildString {
         append("<b>🧭 Правила</b> (текст в описі → категорія)\n\n")
-        shown.forEach { append("• ${esc(it.pattern)} → ${Categories.get(it.category)?.label ?: it.category}\n") }
+        shown.forEach {
+            val what = if (it.pattern.startsWith("to:")) "➡️ " + Recipients.label(it.pattern.removePrefix("to:")) else it.pattern
+            append("• ${esc(what)} → ${Categories.get(it.category)?.label ?: it.category}\n")
+        }
         if (rules.size > shown.size) append("…і ще ${rules.size - shown.size}\n")
         append("\nНатисни 🗑, щоб видалити правило.")
     }
-    val rows = shown.map { listOf(InlineKeyboardButton.CallbackData("🗑 ${it.pattern.take(30)}", "spd:${it.id}")) }
+    val rows = shown.map {
+        val what = if (it.pattern.startsWith("to:")) "➡️ " + Recipients.label(it.pattern.removePrefix("to:")) else it.pattern
+        listOf(InlineKeyboardButton.CallbackData("🗑 ${what.take(30)}", "spd:${it.id}"))
+    }
     return text to InlineKeyboardMarkup.create(rows)
 }
 

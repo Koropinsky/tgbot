@@ -14,6 +14,8 @@ data class ParsedTx(
     val amountKop: Long,
     val description: String,
     val mcc: Int? = null,
+    val transfer: Boolean = false,
+    val counterparty: String? = null,
 )
 
 interface StatementParser {
@@ -93,7 +95,9 @@ object PumbStatementParser : StatementParser {
 
             val base = "$statementAccount|$whenStr|$kop|${normalizePattern(description)}"
             val n = seen.merge(base, 1, Int::plus)!!
-            result.add(ParsedTx(sha256("$base#$n").take(40), occurredAt, kop, description))
+            val transfer = description.startsWith("Переказ")
+            val counterparty = if (transfer) Recipients.fromDescription(description) else null
+            result.add(ParsedTx(sha256("$base#$n").take(40), occurredAt, kop, description, null, transfer, counterparty))
         }
         return result
     }
@@ -118,7 +122,7 @@ fun importStatement(bot: Bot, owner: Int, fileName: String, content: ByteArray):
         var added = 0
         var pending = 0
         for (tx in txs) {
-            val id = insertExpense(parser.source, tx.externalId, owner, null, tx.occurredAt, tx.amountKop, tx.description, tx.mcc) ?: continue
+            val id = insertExpense(parser.source, tx.externalId, owner, null, tx.occurredAt, tx.amountKop, tx.description, tx.mcc, tx.transfer, tx.counterparty) ?: continue
             added++
             processNewExpense(bot, id, interactive = false)
             if (getExpense(id)?.category == null) pending++

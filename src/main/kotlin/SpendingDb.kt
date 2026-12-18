@@ -40,6 +40,7 @@ fun initSpendingTables() {
                     UNIQUE (source, external_id)
                 );
                 CREATE INDEX IF NOT EXISTS expenses_occurred_at_idx ON expenses (occurred_at);
+                ALTER TABLE expenses ADD COLUMN IF NOT EXISTS ignored BOOLEAN NOT NULL DEFAULT FALSE;
                 CREATE TABLE IF NOT EXISTS category_rules (
                     id SERIAL PRIMARY KEY,
                     pattern TEXT NOT NULL UNIQUE,
@@ -125,20 +126,20 @@ fun markAsked(id: Int) = getDatabaseConnection().use { conn ->
 }
 
 fun pendingExpenses(limit: Int): List<Expense> = getDatabaseConnection().use { conn ->
-    val ps = conn.prepareStatement("SELECT $EXPENSE_COLUMNS FROM expenses WHERE category IS NULL ORDER BY occurred_at LIMIT ?")
+    val ps = conn.prepareStatement("SELECT $EXPENSE_COLUMNS FROM expenses WHERE category IS NULL AND NOT ignored ORDER BY occurred_at LIMIT ?")
     ps.setInt(1, limit)
     val rs = ps.executeQuery()
     buildList { while (rs.next()) add(rs.toExpense()) }
 }
 
 fun pendingCount(): Int = getDatabaseConnection().use { conn ->
-    val rs = conn.createStatement().executeQuery("SELECT COUNT(*) FROM expenses WHERE category IS NULL")
+    val rs = conn.createStatement().executeQuery("SELECT COUNT(*) FROM expenses WHERE category IS NULL AND NOT ignored")
     if (rs.next()) rs.getInt(1) else 0
 }
 
 fun recentExpenses(from: Instant, to: Instant, limit: Int): List<Expense> = getDatabaseConnection().use { conn ->
     val ps = conn.prepareStatement(
-        "SELECT $EXPENSE_COLUMNS FROM expenses WHERE occurred_at >= ? AND occurred_at < ? ORDER BY occurred_at DESC LIMIT ?"
+        "SELECT $EXPENSE_COLUMNS FROM expenses WHERE occurred_at >= ? AND occurred_at < ? AND NOT ignored ORDER BY occurred_at DESC LIMIT ?"
     )
     ps.setTimestamp(1, Timestamp.from(from)); ps.setTimestamp(2, Timestamp.from(to)); ps.setInt(3, limit)
     val rs = ps.executeQuery()
@@ -148,11 +149,21 @@ fun recentExpenses(from: Instant, to: Instant, limit: Int): List<Expense> = getD
 fun categoryTotals(from: Instant, to: Instant): List<CategoryTotal> = getDatabaseConnection().use { conn ->
     val ps = conn.prepareStatement(
         """SELECT category, owner, SUM(amount_kop) AS s, COUNT(*) AS c FROM expenses
-           WHERE occurred_at >= ? AND occurred_at < ? GROUP BY category, owner"""
+           WHERE occurred_at >= ? AND occurred_at < ? AND NOT ignored GROUP BY category, owner"""
     )
     ps.setTimestamp(1, Timestamp.from(from)); ps.setTimestamp(2, Timestamp.from(to))
     val rs = ps.executeQuery()
     buildList { while (rs.next()) add(CategoryTotal(rs.getString("category"), rs.getInt("owner"), rs.getLong("s"), rs.getInt("c"))) }
+}
+
+/** Виключає з підрахунку вже імпортовані операції з цих рахунків (дані лишаються в базі). */
+fun ignoreMonoAccounts(accounts: Collection<String>): Int {
+    if (accounts.isEmpty()) return 0
+    return getDatabaseConnection().use { conn ->
+        val ps = conn.prepareStatement("UPDATE expenses SET ignored = TRUE WHERE source = 'mono' AND NOT ignored AND account = ANY(?)")
+        ps.setArray(1, conn.createArrayOf("text", accounts.toTypedArray()))
+        ps.executeUpdate()
+    }
 }
 
 // === ПРАВИЛА КАТЕГОРІЙ ===
@@ -179,7 +190,7 @@ fun deleteRule(id: Int) = getDatabaseConnection().use { conn ->
 /** Застосовує нове правило до витрат, що ще чекають на категорію. Повертає кількість. */
 fun applyRuleToPending(pattern: String, category: String): Int = getDatabaseConnection().use { conn ->
     val ps = conn.prepareStatement(
-        "UPDATE expenses SET category = ?, category_source = 'rule' WHERE category IS NULL AND POSITION(? IN LOWER(description)) > 0"
+        "UPDATE expenses SET category = ?, category_source = 'rule' WHERE category IS NULL AND NOT ignored AND POSITION(? IN LOWER(description)) > 0"
     )
     ps.setString(1, category); ps.setString(2, pattern)
     ps.executeUpdate()

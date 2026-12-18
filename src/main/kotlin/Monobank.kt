@@ -101,7 +101,9 @@ private fun handleMonoEvent(bot: Bot, member: Int, body: String) {
         val data = json.getAsJsonObject("data") ?: return
         val account = data.field("account")?.asString ?: return
         val known = monoAccounts[member]
-        if (!known.isNullOrEmpty() && account !in known) return // не гривневий рахунок або банка
+            ?: kvGet("mono_accounts_$member")?.split(',')?.filter { it.isNotBlank() }?.toSet()
+        // Рахунки ще невідомі — пропускаємо, щоб не зарахувати ФОП; виписка добере пізніше
+        if (known.isNullOrEmpty() || account !in known) return
         val item = data.getAsJsonObject("statementItem") ?: return
         ingestMonoItem(bot, member, account, item, interactive = true)
     } catch (e: Exception) {
@@ -126,13 +128,18 @@ private suspend fun runMonoMember(bot: Bot, member: Int, token: String) {
             if (monoAccounts[member].isNullOrEmpty()) {
                 val info = MonoApi.clientInfo(token)
                 if (info != null) {
-                    val accounts = info.getAsJsonArray("accounts")
-                        ?.map { it.asJsonObject }
-                        ?.filter { it.field("currencyCode")?.asInt == 980 }
-                        ?.mapNotNull { it.field("id")?.asString }
-                        .orEmpty().toSet()
+                    val all = info.getAsJsonArray("accounts")?.map { it.asJsonObject }.orEmpty()
+                    // ФОП-рахунки (податки, бізнес) не рахуємо; лише особисті гривневі картки
+                    val isFop = { a: JsonObject -> a.field("type")?.asString.equals("fop", ignoreCase = true) }
+                    val accounts = all
+                        .filter { !isFop(it) && it.field("currencyCode")?.asInt == 980 }
+                        .mapNotNull { it.field("id")?.asString }
+                        .toSet()
+                    val fopAccounts = all.filter(isFop).mapNotNull { it.field("id")?.asString }
                     monoAccounts[member] = accounts
-                    println("monobank: member $member, UAH accounts: ${accounts.size}")
+                    kvSet("mono_accounts_$member", accounts.joinToString(","))
+                    val hidden = ignoreMonoAccounts(fopAccounts)
+                    println("monobank: member $member, personal UAH accounts: ${accounts.size}, FOP accounts skipped: ${fopAccounts.size}, old FOP operations hidden: $hidden")
                     val hookUrl = SpendingConfig.webhookUrl(member)
                     if (hookUrl != null && info.field("webHookUrl")?.asString != hookUrl) {
                         delay(MONO_PAUSE_MS)

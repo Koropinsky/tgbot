@@ -69,6 +69,7 @@ fun categorize(description: String, mcc: Int?): Pair<String, String>? {
     if (desc.isNotEmpty()) {
         val rule = getRules().filter { desc.contains(it.pattern) }.maxByOrNull { it.pattern.length }
         if (rule != null && Categories.get(rule.category) != null) return rule.category to "rule"
+        Categories.byKeyword(desc)?.let { return it to "hint" }
     }
     if (mcc != null && mcc in Categories.transferMcc) return null
     Categories.byMcc(mcc)?.let { return it to "mcc" }

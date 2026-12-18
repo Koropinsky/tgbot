@@ -57,6 +57,24 @@ object Categories {
         add("cash", 6010, 6011)
     }
 
+    /**
+     * Підказки за текстом опису (нижній регістр). Перевіряються після ваших правил і до MCC,
+     * щоб обов'язкові платежі не губились у «Продуктах» чи «Іншому».
+     */
+    val keywordHints: List<Pair<String, String>> = listOf(
+        "погашення кредит" to "loans", "кредит" to "loans", "розстрочк" to "loans", "оплата частинами" to "loans",
+        "комунал" to "rent", "оренд" to "rent", "осбб" to "rent", "водоканал" to "rent", "енерго" to "rent",
+        "нафтогаз" to "rent", "газопостач" to "rent", "газмереж" to "rent", "квартплат" to "rent",
+        "netflix" to "subs", "spotify" to "subs", "youtube" to "subs", "apple.com" to "subs", "icloud" to "subs",
+        "megogo" to "subs", "sweet.tv" to "subs", "openai" to "subs", "chatgpt" to "subs",
+        "anthropic" to "subs", "claude.ai" to "subs",
+        "доставка води" to "water", "питна вода" to "water",
+        "зоомагазин" to "cats", "masterzoo" to "cats", "ветклін" to "cats", "ветеринар" to "cats",
+    )
+
+    fun byKeyword(normalizedDescription: String): String? =
+        keywordHints.filter { normalizedDescription.contains(it.first) }.maxByOrNull { it.first.length }?.second
+
     /** Категорія за MCC; null — код невідомий або неоднозначний (маркетплейси, «різне»). */
     fun byMcc(mcc: Int?): String? = mcc?.let { mccMap[it] }
 }

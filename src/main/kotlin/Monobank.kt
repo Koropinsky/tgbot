@@ -7,6 +7,8 @@ import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpHandler
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -54,19 +56,69 @@ private val monoAccounts = ConcurrentHashMap<Int, Set<String>>()
 
 private fun JsonObject.field(name: String): JsonElement? = get(name)?.takeIf { !it.isJsonNull }
 
-fun ingestMonoItem(bot: Bot, member: Int, account: String, item: JsonObject, interactive: Boolean) {
-    val amount = item.field("amount")?.asLong ?: return
-    if (amount >= 0) return // надходження й повернення не рахуємо
-    val id = item.field("id")?.asString ?: return
-    val time = Instant.ofEpochSecond(item.field("time")?.asLong ?: return)
+/** Записує операцію; повертає true, якщо це нова витрата. */
+fun ingestMonoItem(bot: Bot, member: Int, account: String, item: JsonObject, interactive: Boolean): Boolean {
+    val amount = item.field("amount")?.asLong ?: return false
+    if (amount >= 0) return false // надходження й повернення не рахуємо
+    val id = item.field("id")?.asString ?: return false
+    val time = Instant.ofEpochSecond(item.field("time")?.asLong ?: return false)
     val description = item.field("description")?.asString.orEmpty()
     val mcc = item.field("mcc")?.asInt
     val transfer = mcc != null && mcc in Categories.transferMcc
     val counterparty = if (transfer) {
         Recipients.monoKey(description, item.field("counterIban")?.asString, item.field("counterName")?.asString)
     } else null
-    val newId = insertExpense("mono", id, member, account, time, -amount, description, mcc, transfer, counterparty) ?: return
+    val newId = insertExpense("mono", id, member, account, time, -amount, description, mcc, transfer, counterparty) ?: return false
     processNewExpense(bot, newId, interactive)
+    return true
+}
+
+/** Один токен — один запит на хвилину: фонове оновлення і /backfill не мають іти одночасно. */
+private val monoLocks = ConcurrentHashMap<Int, Mutex>()
+private fun monoLock(member: Int) = monoLocks.getOrPut(member) { Mutex() }
+
+private fun knownAccounts(member: Int): Set<String> = monoAccounts[member]
+    ?: kvGet("mono_accounts_$member")?.split(',')?.filter { it.isNotBlank() }?.toSet().orEmpty()
+
+/**
+ * Довантажує операції за весь місяць (особисті гривневі картки, без ФОП і банок) без питань у чат.
+ * Дублікати за id операції пропускаються, тож команду можна повторювати.
+ */
+suspend fun backfillMonth(bot: Bot, ym: YearMonth): String {
+    val (start, end) = monthRange(ym)
+    val now = Instant.now()
+    if (!start.isBefore(now)) return "Цей місяць ще не настав."
+    if (now.epochSecond - start.epochSecond > 365L * 24 * 3600) return "monobank віддає виписку лише за останній рік."
+    val from = start.epochSecond
+    val to = minOf(end, now).epochSecond
+    val lines = mutableListOf<String>()
+    for (member in SpendingConfig.members) {
+        val token = SpendingConfig.monoToken(member) ?: continue
+        val accounts = knownAccounts(member)
+        val name = esc(SpendingConfig.memberName(member))
+        if (accounts.isEmpty()) { lines.add("$name: рахунки monobank ще не завантажені — спробуй за кілька хвилин."); continue }
+        var added = 0
+        var failed = 0
+        monoLock(member).withLock {
+            for (account in accounts) {
+                var upTo = to
+                while (true) {
+                    delay(MONO_PAUSE_MS)
+                    val items = try { MonoApi.statement(token, account, from, upTo) } catch (e: Exception) { null }
+                    if (items == null) { failed++; break }
+                    items.forEach { if (ingestMonoItem(bot, member, account, it.asJsonObject, interactive = false)) added++ }
+                    // Не більше 500 операцій за запит: якщо їх рівно 500, добираємо раніші
+                    if (items.size() < 500) break
+                    upTo = items.minOf { it.asJsonObject.field("time")?.asLong ?: upTo } - 1
+                    if (upTo <= from) break
+                }
+            }
+        }
+        lines.add("$name: нових витрат $added" + if (failed > 0) ", не вдалося отримати $failed з ${accounts.size} карток (повтори пізніше)" else "")
+    }
+    if (lines.isEmpty()) return "Немає жодного токена monobank."
+    checkBudgetAlerts(bot)
+    return lines.joinToString("\n")
 }
 
 /** Вебхук: /mono/<MONO_WEBHOOK_SECRET>/<1|2>. GET — перевірка від monobank, POST — нова операція. */
@@ -128,7 +180,7 @@ private const val POLL_EVERY_MS = 3 * 60 * 60 * 1000L
 /** Підтягує рахунки, ставить вебхук і раз на 3 години добирає виписку — на випадок, якщо сервіс спав. */
 private suspend fun runMonoMember(bot: Bot, member: Int, token: String) {
     while (true) {
-        try {
+        try { monoLock(member).withLock {
             if (monoAccounts[member].isNullOrEmpty()) {
                 val info = MonoApi.clientInfo(token)
                 if (info != null) {
@@ -155,7 +207,7 @@ private suspend fun runMonoMember(bot: Bot, member: Int, token: String) {
             }
             val accounts = monoAccounts[member].orEmpty()
             if (accounts.isNotEmpty()) pollStatements(bot, member, token, accounts)
-        } catch (e: Exception) {
+        } } catch (e: Exception) {
             println("monobank member $member error: ${e.message}")
         }
         delay(POLL_EVERY_MS)

@@ -125,6 +125,23 @@ fun Dispatcher.setupSpendingHandlers() {
         sendHtml(bot, chatId, text, markup)
     }
 
+    command("backfill") {
+        val chatId = message.chat.id
+        if (!SpendingConfig.isAllowed(chatId)) return@command
+        val ym = args.firstOrNull()?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
+        if (ym == null) {
+            sendHtml(bot, chatId, "Формат: <code>/backfill 2026-11</code> — довантажити операції monobank за місяць")
+            return@command
+        }
+        sendHtml(bot, chatId, "⏳ Тягну ${monthTitle(ym).lowercase()} з monobank — по хвилині на кожну картку (ліміт банку)…")
+        spendingScope.launch {
+            val report = try { backfillMonth(bot, ym) } catch (e: Exception) { "❌ Помилка: ${esc(e.message ?: "невідома")}" }
+            val pending = pendingCount()
+            val tail = if (pending > 0) "\n❓ Без категорії: $pending — «💰 Витрати» → «Розібрати»." else ""
+            sendHtml(bot, chatId, "✅ <b>${monthTitle(ym)}</b>\n$report$tail")
+        }
+    }
+
     command("reimport") {
         val chatId = message.chat.id
         if (!SpendingConfig.isAllowed(chatId)) return@command

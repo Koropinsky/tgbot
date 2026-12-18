@@ -95,7 +95,7 @@ fun Dispatcher.setupSpendingHandlers() {
             val cat = Categories.get(args[0].lowercase())
             val amount = args[1].toIntOrNull()
             if (cat == null || cat.kind != CatKind.FIXED || amount == null || amount < 0) {
-                sendHtml(bot, chatId, "Формат: <code>/plan cats 3000</code> (коди — у списку нижче)")
+                sendHtml(bot, chatId, "Формат: <code>/plan water 660</code> (коди — у списку нижче)")
             } else {
                 setPlan(cat.code, amount)
                 sendHtml(bot, chatId, "✅ ${cat.label}: план ${uah(amount * 100L)} на місяць")
@@ -235,6 +235,7 @@ fun startSpending(bot: Bot) {
         return
     }
     spendingScope.launch {
+        try { println("Spending: PUMB operations moved to person 2: ${reassignPumbOwner()}") } catch (e: Exception) { println("PUMB owner fix error: ${e.message}") }
         try { println("Spending: old transfers tagged: ${tagOldTransfers()}") } catch (e: Exception) { println("Transfer tagging error: ${e.message}") }
         try { println("Spending: recategorized by hints: ${recheckWithHints()}") } catch (e: Exception) { println("Hint recheck error: ${e.message}") }
     }

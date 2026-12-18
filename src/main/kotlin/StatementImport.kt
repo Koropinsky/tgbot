@@ -110,13 +110,17 @@ val statementParsers: List<StatementParser> = listOf(PumbStatementParser)
 
 data class ImportResult(val status: String, val message: String)
 
-fun importStatement(bot: Bot, owner: Int, fileName: String, content: ByteArray): ImportResult {
+/** Виписки ПУМБ завжди належать особі 2 — хоч би хто з вас надіслав файл. */
+const val PUMB_OWNER = 2
+
+fun importStatement(bot: Bot, uploader: Int, fileName: String, content: ByteArray): ImportResult {
     val parser = statementParsers.firstOrNull { it.canParse(fileName, content) }
         ?: return ImportResult(
             "unsupported",
             "📎 Файл «${esc(fileName)}» збережено. Розбір виписки ПУМБ ще не налаштований — " +
                 "щойно його додамо, команда /reimport обробить усі збережені файли."
         )
+    val owner = if (parser.source == PumbStatementParser.source) PUMB_OWNER else uploader
     return try {
         val txs = parser.parse(fileName, content)
         var added = 0

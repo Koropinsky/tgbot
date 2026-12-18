@@ -196,6 +196,13 @@ fun expensesForHintRecheck(): List<Pair<Int, String>> = getDatabaseConnection().
     buildList { while (rs.next()) add(rs.getInt("id") to (rs.getString("description") ?: "")) }
 }
 
+/** Переносить уже імпортовані операції ПУМБ на особу 2 (нічого не видаляє). */
+fun reassignPumbOwner(): Int = getDatabaseConnection().use { conn ->
+    val ps = conn.prepareStatement("UPDATE expenses SET owner = ? WHERE source = 'pumb' AND owner <> ?")
+    ps.setInt(1, PUMB_OWNER); ps.setInt(2, PUMB_OWNER)
+    ps.executeUpdate()
+}
+
 // === ПРАВИЛА КАТЕГОРІЙ ===
 
 fun getRules(): List<CategoryRule> = getDatabaseConnection().use { conn ->

@@ -11,7 +11,6 @@ object Categories {
         SpendCategory("rent", "🏠", "Оренда і комуналка", CatKind.FIXED),
         SpendCategory("subs", "📺", "Підписки", CatKind.FIXED),
         SpendCategory("water", "💧", "Вода", CatKind.FIXED),
-        SpendCategory("cats", "🐈", "Коти", CatKind.FIXED),
         // Змінні
         SpendCategory("food", "🛒", "Продукти", CatKind.VARIABLE),
         SpendCategory("cafe", "🍽", "Кафе і доставка", CatKind.VARIABLE),
@@ -23,6 +22,7 @@ object Categories {
         SpendCategory("gifts", "🎁", "Подарунки", CatKind.VARIABLE),
         SpendCategory("mobile", "📱", "Зв'язок", CatKind.VARIABLE),
         SpendCategory("cash", "🏧", "Готівка", CatKind.VARIABLE),
+        SpendCategory("cats", "🐈", "Коти", CatKind.VARIABLE),
         SpendCategory("market", "🏬", "Маркетплейси", CatKind.VARIABLE),
         SpendCategory("other", "📦", "Інше", CatKind.VARIABLE),
         // Не рахується у витратах: перекази між собою, на свої рахунки, поповнення банок тощо
@@ -36,7 +36,7 @@ object Categories {
     val variable = all.filter { it.kind == CatKind.VARIABLE }
 
     /** План обов'язкових платежів (грн), з якого стартує база. Змінюється командою /plan. */
-    val defaultPlans = linkedMapOf("loans" to 7000, "rent" to 9500, "subs" to 2000, "water" to 660, "cats" to 3500)
+    val defaultPlans = linkedMapOf("loans" to 7000, "rent" to 9500, "subs" to 2000, "water" to 660)
 
     /** Перекази: лише людина знає, чи це витрата, тому бот завжди питає. */
     val transferMcc = setOf(4829, 6012, 6051, 6536, 6537, 6538, 6540)

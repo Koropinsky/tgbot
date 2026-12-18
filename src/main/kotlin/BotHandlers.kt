@@ -17,9 +17,7 @@ fun Dispatcher.setupBotHandlers() {
         val keyboard = KeyboardReplyMarkup(
             keyboard = listOf(
                 listOf(KeyboardButton("🛒 Список покупок"), KeyboardButton("🎯 Наші цілі")),
-                listOf(KeyboardButton("📅 Календар подій"), KeyboardButton("💻 Проекти")),
-                listOf(KeyboardButton("👤 Таски Я"), KeyboardButton("👤 Таски Н")),
-                listOf(KeyboardButton("✨ Надихни нас"), KeyboardButton("🍿 Порекомендуй щось")),
+                listOf(KeyboardButton("📅 Календар подій"), KeyboardButton("🍿 Порекомендуй щось")),
                 listOf(KeyboardButton("📋 Переглянуте"))
             ),
             resizeKeyboard = true
@@ -31,11 +29,8 @@ fun Dispatcher.setupBotHandlers() {
             🛒 *Список покупок* — натисни або пиши `+молоко` / `-молоко`
             🎯 *Наші цілі* — спільні довгострокові цілі (або `*назва`)
             📅 *Календар подій* — плануй важливі дати
-            💻 *Проекти* — спільні завдання за проектами
-            👤 *Таски Я / Таски Н* — особисті завдання (або `+я завдання` / `+н завдання`)
             🍿 *Порекомендуй щось* — ШІ підбере фільм, серіал або аніме
             📋 *Переглянуте* — додай що дивились з оцінкою 1–5⭐
-            ✨ *Надихни нас* — мотиваційне повідомлення від ШІ
         """.trimIndent()
         bot.sendMessage(ChatId.fromId(chatId), welcome, parseMode = com.github.kotlintelegrambot.entities.ParseMode.MARKDOWN, replyMarkup = keyboard)
     }
@@ -60,44 +55,6 @@ fun Dispatcher.setupBotHandlers() {
                     userStates[chatId] = BotState.NONE
                     bot.sendMessage(ChatId.fromId(chatId), "🎯 Ціль `$safeText` записана!")
                     showGoalsList(bot, chatId)
-                }
-            }
-            state == BotState.ADDING_TASK_YA -> {
-                if (safeText.isNotEmpty()) {
-                    addTask(null, "YA", safeText)
-                    userStates[chatId] = BotState.NONE
-                    bot.sendMessage(ChatId.fromId(chatId), "✅ Особисте завдання додано для **Я**!")
-                    showPersonalTasks(bot, chatId, "YA")
-                }
-            }
-            state == BotState.ADDING_TASK_N -> {
-                if (safeText.isNotEmpty()) {
-                    addTask(null, "N", safeText)
-                    userStates[chatId] = BotState.NONE
-                    bot.sendMessage(ChatId.fromId(chatId), "✅ Особисте завдання додано для **Насосика**!")
-                    showPersonalTasks(bot, chatId, "N")
-                }
-            }
-            state == BotState.ADDING_PROJECT_NAME -> {
-                if (safeText.isNotEmpty()) {
-                    val newProjId = addProject(safeText)
-                    userStates[chatId] = BotState.NONE
-                    if (newProjId != -1) {
-                        bot.sendMessage(ChatId.fromId(chatId), "✅ Проект «$safeText» успішно створено!")
-                    } else {
-                        bot.sendMessage(ChatId.fromId(chatId), "❌ Помилка створення проекту або він уже існує.")
-                    }
-                    showProjectsList(bot, chatId)
-                }
-            }
-            state == BotState.ADDING_TASK_PROJECT -> {
-                val projectId = activeProjectForUser[chatId]
-                if (projectId != null && safeText.isNotEmpty()) {
-                    addTask(projectId, null, safeText)
-                    userStates[chatId] = BotState.NONE
-                    activeProjectForUser.remove(chatId)
-                    bot.sendMessage(ChatId.fromId(chatId), "✅ Завдання додано до проекту!")
-                    showProjectTasks(bot, chatId, projectId)
                 }
             }
             state == BotState.ADDING_WATCHED_TITLE -> {
@@ -146,9 +103,6 @@ fun Dispatcher.setupBotHandlers() {
             safeText == "🛒 Список покупок" -> showShoppingList(bot, chatId)
             safeText == "🎯 Наші цілі" -> showGoalsList(bot, chatId)
             safeText == "📅 Календар подій" -> showCalendarEvents(bot, chatId)
-            safeText == "💻 Проекти" -> showProjectsList(bot, chatId)
-            safeText == "👤 Таски Я" -> showPersonalTasks(bot, chatId, "YA")
-            safeText == "👤 Таски Н" -> showPersonalTasks(bot, chatId, "N")
 
             safeText == "🍿 Порекомендуй щось" -> {
                 val inlineKeyboard = InlineKeyboardMarkup.create(
@@ -171,50 +125,6 @@ fun Dispatcher.setupBotHandlers() {
                     )
                 )
                 bot.sendMessage(ChatId.fromId(chatId), "Що додаємо до переглянутого?", replyMarkup = inlineKeyboard)
-            }
-            safeText == "✨ Надихни нас" -> {
-                bot.sendMessage(ChatId.fromId(chatId), "⏳ Запитую ШІ...")
-                CoroutineScope(Dispatchers.IO).launch {
-                    val aiMessage = generateAiMessage(isMorning = false)
-                    getAllChatIds().forEach { id -> bot.sendMessage(ChatId.fromId(id), "💌 $aiMessage") }
-                }
-            }
-
-            safeText.startsWith("+я", ignoreCase = true) -> {
-                val taskText = safeText.substring(2).trim()
-                if (taskText.isNotEmpty()) {
-                    addTask(null, "YA", taskText)
-                    bot.sendMessage(ChatId.fromId(chatId), "✅ Особисте завдання для **Я** додано:\n`$taskText`")
-                }
-            }
-            safeText.startsWith("+н", ignoreCase = true) -> {
-                val taskText = safeText.substring(2).trim()
-                if (taskText.isNotEmpty()) {
-                    addTask(null, "N", taskText)
-                    bot.sendMessage(ChatId.fromId(chatId), "✅ Особисте завдання для **Насосика** додано:\n`$taskText`")
-                }
-            }
-            safeText.startsWith("-я", ignoreCase = true) -> {
-                val taskText = safeText.substring(2).trim()
-                if (taskText.isNotEmpty()) {
-                    val deleted = deletePersonalTaskByName("YA", taskText)
-                    if (deleted) {
-                        bot.sendMessage(ChatId.fromId(chatId), "🎉 Завдання для **Я** виконано та видалено:\n`$taskText`")
-                    } else {
-                        bot.sendMessage(ChatId.fromId(chatId), "❓ Не знайдено активного завдання для **Я** з текстом:\n`$taskText`")
-                    }
-                }
-            }
-            safeText.startsWith("-н", ignoreCase = true) -> {
-                val taskText = safeText.substring(2).trim()
-                if (taskText.isNotEmpty()) {
-                    val deleted = deletePersonalTaskByName("N", taskText)
-                    if (deleted) {
-                        bot.sendMessage(ChatId.fromId(chatId), "🎉 Завдання для **Насосика** виконано та видалено:\n`$taskText`")
-                    } else {
-                        bot.sendMessage(ChatId.fromId(chatId), "❓ Не знайдено активного завдання для **Насосика** з текстом:\n`$taskText`")
-                    }
-                }
             }
             safeText.startsWith("+") -> {
                 val item = safeText.removePrefix("+").trim()
@@ -272,72 +182,6 @@ fun Dispatcher.setupBotHandlers() {
                 deleteGoalItem(id)
                 bot.answerCallbackQuery(callbackQuery.id, "Вітаю з досягненням!")
                 if (messageId != null) updateGoalsMessage(bot, chatId, messageId)
-            }
-
-            // Таски та Проекти
-            data == "tasks_main" -> {
-                bot.answerCallbackQuery(callbackQuery.id)
-                if (messageId != null) updateTasksMainMenu(bot, chatId, messageId)
-            }
-            data == "tasks_ya" -> {
-                bot.answerCallbackQuery(callbackQuery.id)
-                if (messageId != null) updatePersonalTasksMessage(bot, chatId, messageId, "YA")
-            }
-            data == "tasks_n" -> {
-                bot.answerCallbackQuery(callbackQuery.id)
-                if (messageId != null) updatePersonalTasksMessage(bot, chatId, messageId, "N")
-            }
-            data == "projects_list" -> {
-                bot.answerCallbackQuery(callbackQuery.id)
-                if (messageId != null) updateProjectsListMessage(bot, chatId, messageId)
-            }
-            data.startsWith("project_view_") -> {
-                val id = data.removePrefix("project_view_").toIntOrNull() ?: return@callbackQuery
-                bot.answerCallbackQuery(callbackQuery.id)
-                if (messageId != null) updateProjectTasksMessage(bot, chatId, messageId, id)
-            }
-
-            // Видалення тасків
-            data.startsWith("del_task_personal_") -> {
-                val parts = data.removePrefix("del_task_personal_").split("_")
-                val assignee = parts.getOrNull(0) ?: return@callbackQuery
-                val id = parts.getOrNull(1)?.toIntOrNull() ?: return@callbackQuery
-                deleteTask(id)
-                bot.answerCallbackQuery(callbackQuery.id, "Виконано!")
-                if (messageId != null) updatePersonalTasksMessage(bot, chatId, messageId, assignee)
-            }
-            data.startsWith("del_task_project_") -> {
-                val parts = data.removePrefix("del_task_project_").split("_")
-                val projId = parts.getOrNull(0)?.toIntOrNull() ?: return@callbackQuery
-                val id = parts.getOrNull(1)?.toIntOrNull() ?: return@callbackQuery
-                deleteTask(id)
-                bot.answerCallbackQuery(callbackQuery.id, "Виконано!")
-                if (messageId != null) updateProjectTasksMessage(bot, chatId, messageId, projId)
-            }
-
-            // Тригери додавання
-            data == "add_task_personal_ya" -> {
-                userStates[chatId] = BotState.ADDING_TASK_YA
-                bot.sendMessage(ChatId.fromId(chatId), "📝 Напиши завдання для **Я**:")
-                bot.answerCallbackQuery(callbackQuery.id)
-            }
-            data == "add_task_personal_n" -> {
-                userStates[chatId] = BotState.ADDING_TASK_N
-                bot.sendMessage(ChatId.fromId(chatId), "📝 Напиши завдання для **Насосика**:")
-                bot.answerCallbackQuery(callbackQuery.id)
-            }
-            data == "add_project_start" -> {
-                userStates[chatId] = BotState.ADDING_PROJECT_NAME
-                bot.sendMessage(ChatId.fromId(chatId), "📝 Напиши назву нового проекту:")
-                bot.answerCallbackQuery(callbackQuery.id)
-            }
-            data.startsWith("add_task_project_start_") -> {
-                val projId = data.removePrefix("add_task_project_start_").toIntOrNull() ?: return@callbackQuery
-                activeProjectForUser[chatId] = projId
-                userStates[chatId] = BotState.ADDING_TASK_PROJECT
-                val projName = getProjectName(projId)
-                bot.sendMessage(ChatId.fromId(chatId), "📝 Напиши нове завдання для проекту «$projName»:")
-                bot.answerCallbackQuery(callbackQuery.id)
             }
 
             // Календар

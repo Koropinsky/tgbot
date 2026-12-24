@@ -1,7 +1,13 @@
-enum class CatKind { FIXED, VARIABLE, EXCLUDED }
+/**
+ * HIDDEN — категорію можна обрати (і бот визначає її сам), але витрати в ній не рахуються
+ * і ніде не показуються: це покупки для інших людей.
+ */
+enum class CatKind { FIXED, VARIABLE, HIDDEN, EXCLUDED }
 
 data class SpendCategory(val code: String, val emoji: String, val title: String, val kind: CatKind) {
     val label: String get() = "$emoji $title"
+    /** Чи входить у суми бюджету. */
+    val counted: Boolean get() = kind == CatKind.FIXED || kind == CatKind.VARIABLE
 }
 
 object Categories {
@@ -18,7 +24,8 @@ object Categories {
         SpendCategory("health", "💊", "Здоров'я і аптека", CatKind.VARIABLE),
         SpendCategory("home", "🧴", "Дім і побут", CatKind.VARIABLE),
         SpendCategory("clothes", "👕", "Одяг і краса", CatKind.VARIABLE),
-        SpendCategory("fun", "🎮", "Розваги і хобі", CatKind.VARIABLE),
+        // Ігри й розваги купуємо для друга (у нього дорожче) — не рахуємо і не показуємо
+        SpendCategory("fun", "🎮", "Розваги і хобі", CatKind.HIDDEN),
         SpendCategory("gifts", "🎁", "Подарунки", CatKind.VARIABLE),
         SpendCategory("mobile", "📱", "Зв'язок", CatKind.VARIABLE),
         SpendCategory("cash", "🏧", "Готівка", CatKind.VARIABLE),
@@ -34,6 +41,8 @@ object Categories {
 
     val fixed = all.filter { it.kind == CatKind.FIXED }
     val variable = all.filter { it.kind == CatKind.VARIABLE }
+    /** Коди категорій, витрати в яких не показуємо у списках. */
+    val hiddenCodes = all.filter { it.kind == CatKind.HIDDEN }.map { it.code }
 
     /** План обов'язкових платежів (грн), з якого стартує база. Змінюється командою /plan. */
     val defaultPlans = linkedMapOf("loans" to 5000, "rent" to 8500, "subs" to 1600, "water" to 660)

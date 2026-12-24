@@ -18,7 +18,7 @@ val spendingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 val KYIV: ZoneId = ZoneId.of("Europe/Kyiv")
 
 private const val DEFAULT_TARGET_UAH = 40_000L
-private const val DEFAULT_CEILING_UAH = 45_000L
+private const val DEFAULT_CEILING_UAH = 50_000L
 
 // === ФОРМАТУВАННЯ ===
 
@@ -223,7 +223,7 @@ fun monthSummary(ym: YearMonth): MonthSummary {
     val actual = rows.filter { it.category != null }.groupBy { it.category!! }.mapValues { (_, v) -> v.sumOf { it.sumKop } }
     val fixed = Categories.fixed.map { FixedLine(it, (plans[it.code] ?: 0) * 100L, actual[it.code] ?: 0L) }
     val variable = Categories.variable.mapNotNull { c -> actual[c.code]?.takeIf { it > 0 }?.let { c to it } }.sortedByDescending { it.second }
-    val spent = rows.filter { it.category != null && Categories.get(it.category)?.kind != CatKind.EXCLUDED }
+    val spent = rows.filter { Categories.get(it.category)?.counted == true }
     val pending = rows.filter { it.category == null }
     return MonthSummary(
         month = ym, day = day, daysInMonth = dim, isCurrent = ym == current,
@@ -252,6 +252,13 @@ fun applyPlansV2() {
     if (kvGet("plans_v2") != null) return
     Categories.defaultPlans.forEach { (code, amount) -> setPlan(code, amount) }
     kvSet("plans_v2", Instant.now().toString())
+}
+
+/** Одноразово: стеля бюджету 50 000 ₴ (замість 45 000, яку могли зберегти через /budget). */
+fun applyCeiling50k() {
+    if (kvGet("ceiling_50k") != null) return
+    kvSet("budget_ceiling", DEFAULT_CEILING_UAH.toString())
+    kvSet("ceiling_50k", Instant.now().toString())
 }
 
 /** Одноразово: автоматично визначені платежі WayForPay → Вода (вибір користувача не чіпаємо). */

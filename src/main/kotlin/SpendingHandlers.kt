@@ -110,7 +110,7 @@ fun Dispatcher.setupSpendingHandlers() {
         val target = args.getOrNull(0)?.toLongOrNull()
         val ceiling = args.getOrNull(1)?.toLongOrNull()
         if (target == null || ceiling == null || target <= 0 || ceiling < target) {
-            sendHtml(bot, chatId, "Формат: <code>/budget 40000 45000</code> — ціль і стеля на місяць, грн")
+            sendHtml(bot, chatId, "Формат: <code>/budget 40000 50000</code> — ціль і стеля на місяць, грн")
             return@command
         }
         kvSet("budget_target", target.toString())
@@ -253,6 +253,7 @@ fun startSpending(bot: Bot) {
     }
     spendingScope.launch {
         try { applyPlansV2() } catch (e: Exception) { println("Plans v2 error: ${e.message}") }
+        try { applyCeiling50k() } catch (e: Exception) { println("Ceiling 50k error: ${e.message}") }
         try { println("Spending: WayForPay → water: ${applyWayForPayHint()}") } catch (e: Exception) { println("WayForPay hint error: ${e.message}") }
         try { println("Spending: PUMB operations moved to person 2: ${reassignPumbOwner()}") } catch (e: Exception) { println("PUMB owner fix error: ${e.message}") }
         try { println("Spending: old transfers tagged: ${tagOldTransfers()}") } catch (e: Exception) { println("Transfer tagging error: ${e.message}") }

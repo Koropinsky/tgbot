@@ -150,9 +150,11 @@ fun pendingCount(): Int = getDatabaseConnection().use { conn ->
 
 fun recentExpenses(from: Instant, to: Instant, limit: Int): List<Expense> = getDatabaseConnection().use { conn ->
     val ps = conn.prepareStatement(
-        "SELECT $EXPENSE_COLUMNS FROM expenses WHERE occurred_at >= ? AND occurred_at < ? AND NOT ignored ORDER BY occurred_at DESC LIMIT ?"
+        """SELECT $EXPENSE_COLUMNS FROM expenses WHERE occurred_at >= ? AND occurred_at < ? AND NOT ignored
+           AND (category IS NULL OR NOT (category = ANY(?))) ORDER BY occurred_at DESC LIMIT ?"""
     )
-    ps.setTimestamp(1, Timestamp.from(from)); ps.setTimestamp(2, Timestamp.from(to)); ps.setInt(3, limit)
+    ps.setTimestamp(1, Timestamp.from(from)); ps.setTimestamp(2, Timestamp.from(to))
+    ps.setArray(3, conn.createArrayOf("text", Categories.hiddenCodes.toTypedArray())); ps.setInt(4, limit)
     val rs = ps.executeQuery()
     buildList { while (rs.next()) add(rs.toExpense()) }
 }
